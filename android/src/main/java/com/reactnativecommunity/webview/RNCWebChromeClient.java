@@ -392,14 +392,19 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
 
         /*
          * As a "pending requests" approach is used, requestCode cannot help to define if the request
-         * came from geolocation or camera/audio. This is why shouldAnswerToPermissionRequest is used
+         * came from geolocation or camera/audio. Track completion only from media-request results
+         * once every OS permission requested for that media request has returned.
          */
-        boolean shouldAnswerToPermissionRequest = grantedPermissions != null && !grantedPermissions.isEmpty() && permissionRequest != null;
+        boolean shouldAnswerToPermissionRequest = false;
 
         for (int i = 0; i < permissions.length; i++) {
 
             String permission = permissions[i];
             boolean granted = grantResults[i] == PackageManager.PERMISSION_GRANTED;
+
+            if (requestedAndroidPermissions != null) {
+                requestedAndroidPermissions.remove(permission);
+            }
 
             if (permission.equals(Manifest.permission.ACCESS_FINE_LOCATION)
                     && geolocationPermissionCallback != null
@@ -439,10 +444,12 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
 
         if (shouldAnswerToPermissionRequest
                 && permissionRequest != null
-                && grantedPermissions != null) {
+                && grantedPermissions != null
+                && (requestedAndroidPermissions == null || requestedAndroidPermissions.isEmpty())) {
             permissionRequest.grant(grantedPermissions.toArray(new String[0]));
             permissionRequest = null;
             grantedPermissions = null;
+            requestedAndroidPermissions = null;
         }
 
         if (!pendingPermissions.isEmpty()) {

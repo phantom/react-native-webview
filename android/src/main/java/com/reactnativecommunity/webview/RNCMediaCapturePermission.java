@@ -62,13 +62,32 @@ final class RNCMediaCapturePermission {
             return null;
         }
 
+        String originPart = stripPathQueryAndFragment(url);
         String host;
         try {
-            host = new URI(url).getHost();
+            host = new URI(originPart).getHost();
         } catch (URISyntaxException exception) {
             return null;
         }
         return host == null || host.isEmpty() ? null : host;
+    }
+
+    private static String stripPathQueryAndFragment(String url) {
+        int schemeEnd = url.indexOf("://");
+        if (schemeEnd < 0) {
+            return url;
+        }
+
+        int authorityStart = schemeEnd + 3;
+        int end = url.length();
+        for (int i = authorityStart; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (ch == '/' || ch == '?' || ch == '#') {
+                end = i;
+                break;
+            }
+        }
+        return url.substring(0, end);
     }
 
     static boolean isMediaCaptureResource(@Nullable String resource) {

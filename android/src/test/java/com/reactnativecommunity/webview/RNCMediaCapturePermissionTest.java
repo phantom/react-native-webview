@@ -195,6 +195,18 @@ public class RNCMediaCapturePermissionTest {
     }
 
     @Test
+    public void extractHostHandlesUnescapedFragmentAndQueryCharacters() {
+        assertEquals(
+            "example.com",
+            RNCMediaCapturePermission.extractHost("https://example.com/#%")
+        );
+        assertEquals(
+            "example.com",
+            RNCMediaCapturePermission.extractHost("https://example.com:8443/a b?q=%#%")
+        );
+    }
+
+    @Test
     public void extractHostReturnsNullForMissingUrl() {
         assertNull(RNCMediaCapturePermission.extractHost(null));
         assertNull(RNCMediaCapturePermission.extractHost(""));
