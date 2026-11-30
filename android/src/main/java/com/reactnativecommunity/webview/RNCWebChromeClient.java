@@ -87,6 +87,8 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
     protected boolean permissionsRequestShown = false;
     // Pending Android permissions for the next request
     protected List<String> pendingPermissions = new ArrayList<>();
+    // Android permissions currently awaiting a response from the active OS dialog
+    protected List<String> activeOsPermissions;
 
     protected RNCWebView.ProgressChangedFilter progressChangedFilter = null;
     protected boolean mAllowsProtectedMedia = false;
@@ -374,6 +376,7 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
 
         PermissionAwareActivity activity = getPermissionAwareActivity();
         permissionsRequestShown = true;
+        activeOsPermissions = new ArrayList<>(permissions);
 
         activity.requestPermissions(
                 permissions.toArray(new String[0]),
@@ -396,6 +399,22 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
          * once every OS permission requested for that media request has returned.
          */
         boolean shouldAnswerToPermissionRequest = false;
+
+        if (permissions.length == 0 && activeOsPermissions != null) {
+            for (String permission : activeOsPermissions) {
+                if (permission.equals(Manifest.permission.ACCESS_FINE_LOCATION)
+                        && geolocationPermissionCallback != null
+                        && geolocationPermissionOrigin != null) {
+                    geolocationPermissionCallback.invoke(geolocationPermissionOrigin, false, false);
+                    geolocationPermissionCallback = null;
+                    geolocationPermissionOrigin = null;
+                }
+                if (requestedAndroidPermissions != null && requestedAndroidPermissions.remove(permission)) {
+                    shouldAnswerToPermissionRequest = true;
+                }
+            }
+        }
+        activeOsPermissions = null;
 
         for (int i = 0; i < permissions.length; i++) {
 
@@ -445,8 +464,13 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
         if (shouldAnswerToPermissionRequest
                 && permissionRequest != null
                 && grantedPermissions != null
+                && (alertPermissions == null || alertPermissions.isEmpty())
                 && (requestedAndroidPermissions == null || requestedAndroidPermissions.isEmpty())) {
-            permissionRequest.grant(grantedPermissions.toArray(new String[0]));
+            if (!grantedPermissions.isEmpty()) {
+                permissionRequest.grant(grantedPermissions.toArray(new String[0]));
+            } else {
+                permissionRequest.deny();
+            }
             permissionRequest = null;
             grantedPermissions = null;
             requestedAndroidPermissions = null;
