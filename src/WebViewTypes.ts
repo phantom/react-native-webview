@@ -1165,9 +1165,10 @@ export interface AndroidWebViewProps extends WebViewSharedProps {
 
   /**
    * This property specifies how to handle media capture permission requests.
-   * On Android, `deny` blocks camera and microphone requests without showing
-   * a WebView or operating-system permission prompt. Other values preserve the
-   * existing prompt behavior.
+   * On Android, `deny` rejects camera and microphone requests without a prompt,
+   * `grant` skips the prompt when the app already holds the Android permission,
+   * `grantIfSameHostElsePrompt` and `grantIfSameHostElseDeny` compare the request
+   * host with the current page host, and `prompt` shows the prompt.
    * @platform android
    */
   mediaCapturePermissionGrantType?: MediaCapturePermissionGrantType;

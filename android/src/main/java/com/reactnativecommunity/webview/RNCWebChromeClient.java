@@ -162,8 +162,17 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
         // Permissions that we need to ask permission for from the OS
         requestedAndroidPermissions = new ArrayList<>();
 
-        String[] requestedResources = RNCMediaCapturePermission.filterRequestedResources(
+        Uri requestOrigin = request.getOrigin();
+        RNCMediaCapturePermission.Decision decision = RNCMediaCapturePermission.resolveDecision(
             mWebView.getMediaCapturePermissionGrantType(),
+            requestOrigin != null ? requestOrigin.getHost() : null,
+            RNCMediaCapturePermission.extractHost(
+                mWebView.getUrl() != null ? mWebView.getUrl() : mWebView.getLastCommittedUrl()
+            )
+        );
+
+        String[] requestedResources = RNCMediaCapturePermission.filterRequestedResources(
+            decision,
             request.getResources()
         );
 
@@ -203,6 +212,10 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
             // TODO: RESOURCE_MIDI_SYSEX, RESOURCE_PROTECTED_MEDIA_ID.
             if (androidPermission != null) {
                 if (ContextCompat.checkSelfPermission(this.mWebView.getThemedReactContext(), androidPermission) == PackageManager.PERMISSION_GRANTED) {
+                    if (RNCMediaCapturePermission.grantsWithoutDialog(decision, requestedResource)) {
+                        this.grantedPermissions.add(requestedResource);
+                        continue;
+                    }
                     Activity activity = this.mWebView.getThemedReactContext().getCurrentActivity();
                     if (activity == null) {
                         // We just skip this one, but it should never happen

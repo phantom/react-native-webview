@@ -2,16 +2,49 @@ package com.reactnativecommunity.webview;
 
 import android.webkit.PermissionRequest;
 
+import androidx.annotation.Nullable;
+
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 
 final class RNCMediaCapturePermission {
+    enum Decision {
+        PROMPT,
+        GRANT,
+        DENY
+    }
+
     private static final String GRANT_TYPE_DENY = "deny";
+    private static final String GRANT_TYPE_GRANT = "grant";
+    private static final String GRANT_TYPE_GRANT_IF_SAME_HOST_ELSE_PROMPT = "grantIfSameHostElsePrompt";
+    private static final String GRANT_TYPE_GRANT_IF_SAME_HOST_ELSE_DENY = "grantIfSameHostElseDeny";
 
     private RNCMediaCapturePermission() {}
 
-    static String[] filterRequestedResources(String grantType, String[] resources) {
-        if (!GRANT_TYPE_DENY.equals(grantType)) {
+    static Decision resolveDecision(
+        @Nullable String grantType,
+        @Nullable String requestHost,
+        @Nullable String currentHost
+    ) {
+        if (GRANT_TYPE_DENY.equals(grantType)) {
+            return Decision.DENY;
+        }
+        if (GRANT_TYPE_GRANT.equals(grantType)) {
+            return Decision.GRANT;
+        }
+        if (GRANT_TYPE_GRANT_IF_SAME_HOST_ELSE_PROMPT.equals(grantType)) {
+            return isSameHost(requestHost, currentHost) ? Decision.GRANT : Decision.PROMPT;
+        }
+        if (GRANT_TYPE_GRANT_IF_SAME_HOST_ELSE_DENY.equals(grantType)) {
+            return isSameHost(requestHost, currentHost) ? Decision.GRANT : Decision.DENY;
+        }
+        return Decision.PROMPT;
+    }
+
+    static String[] filterRequestedResources(Decision decision, String[] resources) {
+        if (decision != Decision.DENY) {
             return resources;
         }
 
@@ -24,8 +57,33 @@ final class RNCMediaCapturePermission {
         return filteredResources.toArray(new String[0]);
     }
 
-    private static boolean isMediaCaptureResource(String resource) {
+    static @Nullable String extractHost(@Nullable String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+
+        String host;
+        try {
+            host = new URI(url).getHost();
+        } catch (URISyntaxException exception) {
+            return null;
+        }
+        return host == null || host.isEmpty() ? null : host;
+    }
+
+    static boolean isMediaCaptureResource(@Nullable String resource) {
         return PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
             || PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource);
+    }
+
+    static boolean grantsWithoutDialog(Decision decision, @Nullable String resource) {
+        return decision == Decision.GRANT && isMediaCaptureResource(resource);
+    }
+
+    private static boolean isSameHost(@Nullable String requestHost, @Nullable String currentHost) {
+        if (requestHost == null || requestHost.isEmpty() || currentHost == null || currentHost.isEmpty()) {
+            return false;
+        }
+        return requestHost.equalsIgnoreCase(currentHost);
     }
 }
