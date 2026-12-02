@@ -26,6 +26,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.FrameLayout;
 
+import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.core.content.ContextCompat;
 
@@ -41,7 +42,10 @@ import com.reactnativecommunity.webview.events.TopOpenWindowEvent;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 public class RNCWebChromeClient extends WebChromeClient implements LifecycleEventListener {
     private static final String TAG = RNCWebChromeClient.class.getSimpleName();
@@ -69,14 +73,32 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
      * to be stored to send permissions results to the webview
      */
 
-    // Webview camera & audio permission callback
-    protected PermissionRequest permissionRequest;
-    // Webview camera & audio permission already granted
-    protected List<String> grantedPermissions;
-    // Webview requested permissions from the OS
-    protected List<String> requestedAndroidPermissions;
-    // Webview granted permissions requested separately through isDialog
-    protected List<String> alertPermissions;
+    private static final class PendingMediaRequest {
+        final PermissionRequest request;
+        final Set<String> grantedPermissions = new LinkedHashSet<>();
+        final Set<String> requestedAndroidPermissions = new LinkedHashSet<>();
+        final List<String> alertPermissions = new ArrayList<>();
+        private boolean settled = false;
+
+        PendingMediaRequest(PermissionRequest request) {
+            this.request = request;
+        }
+
+        void settle() {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            if (!grantedPermissions.isEmpty()) {
+                request.grant(grantedPermissions.toArray(new String[0]));
+            } else {
+                request.deny();
+            }
+        }
+    }
+
+    // Media permission requests awaiting asynchronous OS permission results
+    private final List<PendingMediaRequest> pendingMediaRequests = new ArrayList<>();
 
     // Webview geolocation permission callback
     protected GeolocationPermissions.Callback geolocationPermissionCallback;
@@ -158,19 +180,11 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
 
     @Override
     public void onPermissionRequest(final PermissionRequest request) {
-        permissionRequest = request;
-        grantedPermissions = new ArrayList<>();
-        alertPermissions = new ArrayList<>();
-        // Permissions that we need to ask permission for from the OS
-        requestedAndroidPermissions = new ArrayList<>();
-
         Uri requestOrigin = request.getOrigin();
         RNCMediaCapturePermission.Decision decision = RNCMediaCapturePermission.resolveDecision(
             mWebView.getMediaCapturePermissionGrantType(),
             requestOrigin != null ? requestOrigin.getHost() : null,
-            RNCMediaCapturePermission.extractHost(
-                mWebView.getUrl() != null ? mWebView.getUrl() : mWebView.getLastCommittedUrl()
-            )
+            RNCMediaCapturePermission.extractHost(mWebView.getUrl())
         );
 
         String[] requestedResources = RNCMediaCapturePermission.filterRequestedResources(
@@ -179,125 +193,121 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
         );
 
         if (requestedResources.length == 0) {
-            permissionRequest = null;
-            grantedPermissions = null;
             request.deny();
             return;
         }
 
+        PendingMediaRequest requestState = new PendingMediaRequest(request);
+
         for (String requestedResource : requestedResources) {
-            String androidPermission = null;
-            String requestPermissionIdentifier = null;
-
-            if (requestedResource.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
-                androidPermission = Manifest.permission.RECORD_AUDIO;
-                requestPermissionIdentifier = "microphone";
-            } else if (requestedResource.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
-                androidPermission = Manifest.permission.CAMERA;
-                requestPermissionIdentifier = "camera";
-            } else if(requestedResource.equals(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
-                if (mAllowsProtectedMedia) {
-                    grantedPermissions.add(requestedResource);
-                } else {
-                    // TODO: Make sure this is properly taken care of too
-                    /**
-                    * Legacy handling (Kept in case it was working under some conditions (given Android version or something))
-                    *
-                    * Try to ask user to grant permission using Activity.requestPermissions
-                    *
-                    * Find more details here: https://github.com/react-native-webview/react-native-webview/pull/2732
-                    */
-                    androidPermission = PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID;
-                }
-            }
-
-            // TODO: RESOURCE_MIDI_SYSEX, RESOURCE_PROTECTED_MEDIA_ID.
-            if (androidPermission != null) {
-                if (ContextCompat.checkSelfPermission(this.mWebView.getThemedReactContext(), androidPermission) == PackageManager.PERMISSION_GRANTED) {
-                    if (RNCMediaCapturePermission.grantsWithoutDialog(decision, requestedResource)) {
-                        this.grantedPermissions.add(requestedResource);
-                        continue;
-                    }
-                    Activity activity = this.mWebView.getThemedReactContext().getCurrentActivity();
-                    if (activity == null) {
-                        // We just skip this one, but it should never happen
-                        Log.w(TAG, "Current activity is null, cannot show AlertDialog. Denying permission request.");
-                        continue;
-                    }
-                    AlertDialog.Builder builder = new AlertDialog.Builder(activity);
-                    builder.setMessage(this.makeAlertMessage(request, requestPermissionIdentifier));
-                    builder.setCancelable(false);
-                    String finalAndroidPermission = androidPermission;
-                    builder.setPositiveButton("Allow", (dialog, which) -> {
-                        this.grantedPermissions.add(requestedResource);
-                        this.alertPermissions.remove(finalAndroidPermission);
-                        if (!this.alertPermissions.isEmpty()) {
-                            // There will be more alerts to show, so we just return
-                            return;
-                        }
-                        this.alertPermissions = null;
-                        if (this.requestedAndroidPermissions.isEmpty()) {
-                            // Wrapping up the permission request
-                            this.permissionRequest.grant(this.grantedPermissions.toArray(new String[0]));
-                            this.permissionRequest = null;
-                            this.grantedPermissions = null;
-                        } else {
-                            // Need to request permissions from the OS, will grant or deny later
-                            this.requestPermissions(this.requestedAndroidPermissions);
-                        }
-                    });
-                    builder.setNegativeButton("Deny", (dialog, which) -> {
-                        this.alertPermissions.remove(finalAndroidPermission);
-                        if (!this.alertPermissions.isEmpty()) {
-                            // There will be more alerts to show, so we just return
-                            return;
-                        }
-                        this.alertPermissions = null;
-                        if (!this.requestedAndroidPermissions.isEmpty()) {
-                            // Need to request permissions from the OS, will grant or deny later and return now
-                            this.requestPermissions(this.requestedAndroidPermissions);
-                            return;
-                        }
-                        // Wrapping up the permission request, this time with grant or deny
-                        if (!this.grantedPermissions.isEmpty()) {
-                            this.permissionRequest.grant(this.grantedPermissions.toArray(new String[0]));
-                        } else {
-                            this.permissionRequest.deny();
-                        }
-                        this.permissionRequest = null;
-                        this.grantedPermissions = null;
-                    });                  
-                    AlertDialog alertDialog = builder.create();
-                    alertDialog.show();
-                    this.alertPermissions.add(finalAndroidPermission);
-                    //Delay making `allow` clickable for 500ms to avoid unwanted presses.
-                    Button posButton = alertDialog.getButton(AlertDialog.BUTTON_POSITIVE);
-                    posButton.setEnabled(false);
-                    this.runDelayed(() -> posButton.setEnabled(true), 500);
-                } else {
-                    requestedAndroidPermissions.add(androidPermission);
-                }
-            }
+            processRequestedResource(requestState, decision, requestedResource);
         }
 
         // if we have alerts in progress we will handle below with the last alert
-        if (!this.alertPermissions.isEmpty()) {
+        if (!requestState.alertPermissions.isEmpty()) {
             return;
         }
 
-        // If all the permissions are already granted, send the response to the WebView synchronously
-        if (requestedAndroidPermissions.isEmpty()) {
-            if (!grantedPermissions.isEmpty()) {
-                request.grant(grantedPermissions.toArray(new String[0]));
-                grantedPermissions = null;
+        finishOrRequestOsPermissions(requestState);
+    }
+
+    private void processRequestedResource(
+        PendingMediaRequest requestState,
+        RNCMediaCapturePermission.Decision decision,
+        String requestedResource
+    ) {
+        String androidPermission = null;
+        String requestPermissionIdentifier = null;
+
+        if (requestedResource.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+            androidPermission = Manifest.permission.RECORD_AUDIO;
+            requestPermissionIdentifier = "microphone";
+        } else if (requestedResource.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
+            androidPermission = Manifest.permission.CAMERA;
+            requestPermissionIdentifier = "camera";
+        } else if (requestedResource.equals(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
+            if (mAllowsProtectedMedia) {
+                requestState.grantedPermissions.add(requestedResource);
             } else {
-                request.deny();
+                // TODO: Make sure this is properly taken care of too
+                /**
+                * Legacy handling (Kept in case it was working under some conditions (given Android version or something))
+                *
+                * Try to ask user to grant permission using Activity.requestPermissions
+                *
+                * Find more details here: https://github.com/react-native-webview/react-native-webview/pull/2732
+                */
+                androidPermission = PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID;
             }
+        }
+
+        // TODO: RESOURCE_MIDI_SYSEX, RESOURCE_PROTECTED_MEDIA_ID.
+        if (androidPermission == null) {
             return;
         }
 
-        // Otherwise, ask to Android System for native permissions asynchronously
-        requestPermissions(requestedAndroidPermissions);
+        if (ContextCompat.checkSelfPermission(this.mWebView.getThemedReactContext(), androidPermission) == PackageManager.PERMISSION_GRANTED) {
+            if (RNCMediaCapturePermission.grantsWithoutDialog(decision, requestedResource)) {
+                requestState.grantedPermissions.add(requestedResource);
+                return;
+            }
+            showMediaPermissionAlert(requestState, requestedResource, androidPermission, requestPermissionIdentifier);
+        } else {
+            requestState.requestedAndroidPermissions.add(androidPermission);
+        }
+    }
+
+    private void showMediaPermissionAlert(
+        PendingMediaRequest requestState,
+        String requestedResource,
+        String androidPermission,
+        String requestPermissionIdentifier
+    ) {
+        Activity activity = this.mWebView.getThemedReactContext().getCurrentActivity();
+        if (activity == null) {
+            // We just skip this one, but it should never happen
+            Log.w(TAG, "Current activity is null, cannot show AlertDialog. Denying permission request.");
+            return;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+        builder.setMessage(this.makeAlertMessage(requestState.request, requestPermissionIdentifier));
+        builder.setCancelable(false);
+        builder.setPositiveButton("Allow", (dialog, which) -> {
+            requestState.grantedPermissions.add(requestedResource);
+            finishAlertStep(requestState, androidPermission);
+        });
+        builder.setNegativeButton("Deny", (dialog, which) -> {
+            finishAlertStep(requestState, androidPermission);
+        });
+        AlertDialog alertDialog = builder.create();
+        alertDialog.show();
+        requestState.alertPermissions.add(androidPermission);
+        //Delay making `allow` clickable for 500ms to avoid unwanted presses.
+        Button posButton = alertDialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        posButton.setEnabled(false);
+        this.runDelayed(() -> posButton.setEnabled(true), 500);
+    }
+
+    private void finishAlertStep(PendingMediaRequest requestState, String androidPermission) {
+        requestState.alertPermissions.remove(androidPermission);
+        if (!requestState.alertPermissions.isEmpty()) {
+            return;
+        }
+        finishOrRequestOsPermissions(requestState);
+    }
+
+    private void finishOrRequestOsPermissions(PendingMediaRequest requestState) {
+        if (requestState.requestedAndroidPermissions.isEmpty()) {
+            requestState.settle();
+            return;
+        }
+        pendingMediaRequests.add(requestState);
+        try {
+            requestPermissions(new ArrayList<>(requestState.requestedAndroidPermissions));
+        } catch (RuntimeException exception) {
+            pendingMediaRequests.remove(requestState);
+            throw exception;
+        }
     }
 
     private String makeAlertMessage(PermissionRequest request, String requestIdentifier) {
@@ -389,91 +399,89 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
     }
 
 
-    private PermissionListener webviewPermissionsListener = (requestCode, permissions, grantResults) -> {
+    private static @Nullable String mapAndroidPermissionToWebResource(String permission) {
+        if (Manifest.permission.RECORD_AUDIO.equals(permission)) {
+            return PermissionRequest.RESOURCE_AUDIO_CAPTURE;
+        }
+        if (Manifest.permission.CAMERA.equals(permission)) {
+            return PermissionRequest.RESOURCE_VIDEO_CAPTURE;
+        }
+        if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(permission)) {
+            return PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID;
+        }
+        return null;
+    }
 
+    private void handleGeolocationPermissionResult(String permission, boolean granted) {
+        if (Manifest.permission.ACCESS_FINE_LOCATION.equals(permission)
+                && geolocationPermissionCallback != null
+                && geolocationPermissionOrigin != null) {
+            geolocationPermissionCallback.invoke(geolocationPermissionOrigin, granted, false);
+            geolocationPermissionCallback = null;
+            geolocationPermissionOrigin = null;
+        }
+    }
+
+    private void settleCancelledMediaRequests(List<String> cancelledPermissions) {
+        Iterator<PendingMediaRequest> iterator = pendingMediaRequests.iterator();
+        while (iterator.hasNext()) {
+            PendingMediaRequest requestState = iterator.next();
+            boolean updated = false;
+            for (String permission : cancelledPermissions) {
+                if (requestState.requestedAndroidPermissions.remove(permission)) {
+                    updated = true;
+                }
+            }
+            if (updated && requestState.requestedAndroidPermissions.isEmpty()) {
+                iterator.remove();
+                requestState.settle();
+            }
+        }
+    }
+
+    private void settleMediaRequests(String[] permissions, int[] grantResults) {
+        Iterator<PendingMediaRequest> iterator = pendingMediaRequests.iterator();
+        while (iterator.hasNext()) {
+            PendingMediaRequest requestState = iterator.next();
+            boolean updated = false;
+            for (int i = 0; i < permissions.length; i++) {
+                String permission = permissions[i];
+                if (requestState.requestedAndroidPermissions.remove(permission)) {
+                    updated = true;
+                    if (grantResults[i] == PackageManager.PERMISSION_GRANTED) {
+                        String webResource = mapAndroidPermissionToWebResource(permission);
+                        if (webResource != null) {
+                            requestState.grantedPermissions.add(webResource);
+                        }
+                    }
+                }
+            }
+            if (updated && requestState.requestedAndroidPermissions.isEmpty()) {
+                iterator.remove();
+                requestState.settle();
+            }
+        }
+    }
+
+    private PermissionListener webviewPermissionsListener = (requestCode, permissions, grantResults) -> {
         permissionsRequestShown = false;
 
-        /*
-         * As a "pending requests" approach is used, requestCode cannot help to define if the request
-         * came from geolocation or camera/audio. Track completion only from media-request results
-         * once every OS permission requested for that media request has returned.
-         */
-        boolean shouldAnswerToPermissionRequest = false;
-
-        if (permissions.length == 0 && activeOsPermissions != null) {
-            for (String permission : activeOsPermissions) {
-                if (permission.equals(Manifest.permission.ACCESS_FINE_LOCATION)
-                        && geolocationPermissionCallback != null
-                        && geolocationPermissionOrigin != null) {
-                    geolocationPermissionCallback.invoke(geolocationPermissionOrigin, false, false);
-                    geolocationPermissionCallback = null;
-                    geolocationPermissionOrigin = null;
-                }
-                if (requestedAndroidPermissions != null && requestedAndroidPermissions.remove(permission)) {
-                    shouldAnswerToPermissionRequest = true;
-                }
-            }
-        }
+        List<String> completedOsPermissions = activeOsPermissions;
         activeOsPermissions = null;
 
-        for (int i = 0; i < permissions.length; i++) {
-
-            String permission = permissions[i];
-            boolean granted = grantResults[i] == PackageManager.PERMISSION_GRANTED;
-
-            if (requestedAndroidPermissions != null) {
-                requestedAndroidPermissions.remove(permission);
+        if (permissions.length == 0 && completedOsPermissions != null) {
+            for (String permission : completedOsPermissions) {
+                handleGeolocationPermissionResult(permission, false);
             }
-
-            if (permission.equals(Manifest.permission.ACCESS_FINE_LOCATION)
-                    && geolocationPermissionCallback != null
-                    && geolocationPermissionOrigin != null) {
-
-                if (granted) {
-                    geolocationPermissionCallback.invoke(geolocationPermissionOrigin, true, false);
-                } else {
-                    geolocationPermissionCallback.invoke(geolocationPermissionOrigin, false, false);
-                }
-
-                geolocationPermissionCallback = null;
-                geolocationPermissionOrigin = null;
+            settleCancelledMediaRequests(completedOsPermissions);
+        } else {
+            for (int i = 0; i < permissions.length; i++) {
+                handleGeolocationPermissionResult(
+                    permissions[i],
+                    grantResults[i] == PackageManager.PERMISSION_GRANTED
+                );
             }
-
-            if (permission.equals(Manifest.permission.RECORD_AUDIO)) {
-                if (granted && grantedPermissions != null) {
-                    grantedPermissions.add(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
-                }
-                shouldAnswerToPermissionRequest = true;
-            }
-
-            if (permission.equals(Manifest.permission.CAMERA)) {
-                if (granted && grantedPermissions != null) {
-                    grantedPermissions.add(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
-                }
-                shouldAnswerToPermissionRequest = true;
-            }
-
-            if (permission.equals(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
-                if (granted && grantedPermissions != null) {
-                    grantedPermissions.add(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID);
-                }
-                shouldAnswerToPermissionRequest = true;
-            }
-        }
-
-        if (shouldAnswerToPermissionRequest
-                && permissionRequest != null
-                && grantedPermissions != null
-                && (alertPermissions == null || alertPermissions.isEmpty())
-                && (requestedAndroidPermissions == null || requestedAndroidPermissions.isEmpty())) {
-            if (!grantedPermissions.isEmpty()) {
-                permissionRequest.grant(grantedPermissions.toArray(new String[0]));
-            } else {
-                permissionRequest.deny();
-            }
-            permissionRequest = null;
-            grantedPermissions = null;
-            requestedAndroidPermissions = null;
+            settleMediaRequests(permissions, grantResults);
         }
 
         if (!pendingPermissions.isEmpty()) {

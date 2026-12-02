@@ -77,6 +77,10 @@ android {
         buildConfigField "boolean", "IS_NEW_ARCHITECTURE_ENABLED", isNewArchitectureEnabled().toString()
     }
 
+    testOptions {
+        unitTests.includeAndroidResources = true
+    }
+
     sourceSets {
         main {
             if (isNewArchitectureEnabled()) {
@@ -109,4 +113,6 @@ dependencies {
     implementation "androidx.webkit:webkit:${safeExtGet('webkitVersion')}"
 
     testImplementation "junit:junit:4.13.2"
+    testImplementation "org.mockito:mockito-core:4.11.0"
+    testImplementation "org.robolectric:robolectric:4.11.1"
 }

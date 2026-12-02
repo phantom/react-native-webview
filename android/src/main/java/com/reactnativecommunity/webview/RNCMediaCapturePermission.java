@@ -63,13 +63,55 @@ final class RNCMediaCapturePermission {
         }
 
         String originPart = stripPathQueryAndFragment(url);
-        String host;
+        URI uri;
         try {
-            host = new URI(originPart).getHost();
+            uri = new URI(originPart);
         } catch (URISyntaxException exception) {
             return null;
         }
-        return host == null || host.isEmpty() ? null : host;
+
+        String host = uri.getHost();
+        if (host != null && !host.isEmpty()) {
+            return host;
+        }
+        return extractHostFromAuthority(uri.getRawAuthority());
+    }
+
+    private static @Nullable String extractHostFromAuthority(@Nullable String rawAuthority) {
+        if (rawAuthority == null || rawAuthority.isEmpty()) {
+            return null;
+        }
+
+        int atIndex = rawAuthority.lastIndexOf('@');
+        String hostPort = atIndex >= 0 ? rawAuthority.substring(atIndex + 1) : rawAuthority;
+        if (hostPort.isEmpty() || hostPort.startsWith("[")) {
+            return null;
+        }
+
+        return stripValidPort(hostPort);
+    }
+
+    private static @Nullable String stripValidPort(String hostPort) {
+        int colonIndex = hostPort.lastIndexOf(':');
+        if (colonIndex < 0) {
+            return hostPort;
+        }
+        String host = hostPort.substring(0, colonIndex);
+        String port = hostPort.substring(colonIndex + 1);
+        if (host.isEmpty() || host.indexOf(':') >= 0 || !isNumericPort(port)) {
+            return null;
+        }
+        return host;
+    }
+
+    private static boolean isNumericPort(String port) {
+        for (int i = 0; i < port.length(); i++) {
+            char ch = port.charAt(i);
+            if (ch < '0' || ch > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String stripPathQueryAndFragment(String url) {

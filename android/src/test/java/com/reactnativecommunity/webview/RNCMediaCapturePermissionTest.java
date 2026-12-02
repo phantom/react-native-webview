@@ -207,6 +207,24 @@ public class RNCMediaCapturePermissionTest {
     }
 
     @Test
+    public void extractHostHandlesUnderscoreHostnames() {
+        assertEquals(
+            "capture_dev.example.com",
+            RNCMediaCapturePermission.extractHost("https://capture_dev.example.com/kyc")
+        );
+        assertEquals(
+            "capture_dev.example.com",
+            RNCMediaCapturePermission.extractHost("https://user:secret@capture_dev.example.com:8443/kyc?a=%#%")
+        );
+    }
+
+    @Test
+    public void extractHostReturnsNullForMalformedUnderscoreAuthority() {
+        assertNull(RNCMediaCapturePermission.extractHost("https://capture_dev.example.com:notaport/kyc"));
+        assertNull(RNCMediaCapturePermission.extractHost("https://user@:8443/kyc"));
+    }
+
+    @Test
     public void extractHostReturnsNullForMissingUrl() {
         assertNull(RNCMediaCapturePermission.extractHost(null));
         assertNull(RNCMediaCapturePermission.extractHost(""));
