@@ -336,4 +336,26 @@ public class RNCWebChromeClientPermissionTest {
         verify(request).deny();
         assertNull(ShadowAlertDialog.getLatestAlertDialog());
     }
+
+    @Test
+    public void cancelledOsPromptLeavesQueuedRequestPending() {
+        when(webView.getMediaCapturePermissionGrantType()).thenReturn("grant");
+        when(context.checkPermission(anyString(), anyInt(), anyInt())).thenReturn(PackageManager.PERMISSION_DENIED);
+
+        PermissionRequest queuedRequest = mock(PermissionRequest.class);
+        when(queuedRequest.getOrigin()).thenReturn(Uri.parse("https://id.onefootprint.com"));
+        when(queuedRequest.getResources()).thenReturn(new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+
+        client.onPermissionRequest(request);
+        client.onPermissionRequest(queuedRequest);
+
+        activity.listener.onRequestPermissionsResult(3, new String[0], new int[0]);
+
+        verify(request).deny();
+        verify(queuedRequest, never()).deny();
+
+        activity.listener.onRequestPermissionsResult(3, activity.requested, new int[] { PackageManager.PERMISSION_GRANTED });
+
+        verify(queuedRequest).grant(new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+    }
 }

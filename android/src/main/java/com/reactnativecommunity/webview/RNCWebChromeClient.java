@@ -111,6 +111,8 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
     protected List<String> pendingPermissions = new ArrayList<>();
     // Android permissions currently awaiting a response from the active OS dialog
     protected List<String> activeOsPermissions;
+    // Media requests whose permissions belong to the active OS dialog
+    private List<PendingMediaRequest> activeOsRequests = new ArrayList<>();
 
     protected RNCWebView.ProgressChangedFilter progressChangedFilter = null;
     protected boolean mAllowsProtectedMedia = false;
@@ -387,6 +389,7 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
         PermissionAwareActivity activity = getPermissionAwareActivity();
         permissionsRequestShown = true;
         activeOsPermissions = new ArrayList<>(permissions);
+        captureActiveOsRequests(permissions);
 
         activity.requestPermissions(
                 permissions.toArray(new String[0]),
@@ -422,10 +425,23 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
         }
     }
 
-    private void settleCancelledMediaRequests(List<String> cancelledPermissions) {
-        Iterator<PendingMediaRequest> iterator = pendingMediaRequests.iterator();
-        while (iterator.hasNext()) {
-            PendingMediaRequest requestState = iterator.next();
+    private void captureActiveOsRequests(List<String> permissions) {
+        activeOsRequests = new ArrayList<>();
+        for (PendingMediaRequest requestState : pendingMediaRequests) {
+            for (String permission : permissions) {
+                if (requestState.requestedAndroidPermissions.contains(permission)) {
+                    activeOsRequests.add(requestState);
+                    break;
+                }
+            }
+        }
+    }
+
+    private void settleCancelledMediaRequests(
+        List<PendingMediaRequest> cancelledRequests,
+        List<String> cancelledPermissions
+    ) {
+        for (PendingMediaRequest requestState : cancelledRequests) {
             boolean updated = false;
             for (String permission : cancelledPermissions) {
                 if (requestState.requestedAndroidPermissions.remove(permission)) {
@@ -433,7 +449,7 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
                 }
             }
             if (updated && requestState.requestedAndroidPermissions.isEmpty()) {
-                iterator.remove();
+                pendingMediaRequests.remove(requestState);
                 requestState.settle();
             }
         }
@@ -467,13 +483,15 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
         permissionsRequestShown = false;
 
         List<String> completedOsPermissions = activeOsPermissions;
+        List<PendingMediaRequest> completedOsRequests = activeOsRequests;
         activeOsPermissions = null;
+        activeOsRequests = Collections.emptyList();
 
         if (permissions.length == 0 && completedOsPermissions != null) {
             for (String permission : completedOsPermissions) {
                 handleGeolocationPermissionResult(permission, false);
             }
-            settleCancelledMediaRequests(completedOsPermissions);
+            settleCancelledMediaRequests(completedOsRequests, completedOsPermissions);
         } else {
             for (int i = 0; i < permissions.length; i++) {
                 handleGeolocationPermissionResult(
