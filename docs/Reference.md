@@ -1537,7 +1537,14 @@ Possible values:
 
 Note that a grant may still result in a prompt, for example if the user has never been prompted for the permission before.
 
-On Android, `deny` blocks camera and microphone requests without showing a WebView or operating-system permission prompt. Other values preserve the existing prompt behavior.
+On Android, these values apply to camera and microphone requests, and no iOS version limit applies.
+
+- `prompt` (the default) shows an in-app dialog when the app already holds the Android camera or microphone permission, or asks Android for it when the app does not.
+- `deny` rejects camera and microphone requests without an in-app dialog or an Android permission prompt.
+- `grant` skips the in-app dialog when the app already holds the Android camera or microphone permission. When the app does not hold it, Android still asks for it.
+- `grantIfSameHostElsePrompt` and `grantIfSameHostElseDeny` grant when the request origin host matches the host of the WebView's current URL, ignoring case. Otherwise they behave as `prompt` and `deny`.
+
+Resources that are not camera or microphone, such as protected media, keep their existing handling for every value.
 
 | Type   | Required | Platform     |
 | ------ | -------- | ------------ |
